@@ -27,3 +27,14 @@ def embed(text: str) -> list[float]:
         body=json.dumps({"inputText": text, "dimensions": settings.embed_dim, "normalize": True}),
     )
     return json.loads(resp["body"].read())["embedding"]
+
+
+def converse(system: str, messages: list[dict], max_tokens: int = 800, temperature: float = 0.2) -> str:
+    """Nova Lite chat. messages: [{'role': 'user'|'assistant', 'text': '...'}] starting with 'user'."""
+    resp = client().converse(
+        modelId=settings.bedrock_chat_model,
+        system=[{"text": system}],
+        messages=[{"role": m["role"], "content": [{"text": m["text"]}]} for m in messages],
+        inferenceConfig={"maxTokens": max_tokens, "temperature": temperature},
+    )
+    return resp["output"]["message"]["content"][0]["text"].strip()

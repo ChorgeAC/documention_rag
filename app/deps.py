@@ -17,3 +17,12 @@ def get_principal(
 ) -> Principal:
     """DEMO identity from headers. Replace with real auth (e.g. Cognito/JWT) before production."""
     return Principal(x_tenant_id, x_user_id, "admin" if x_role == "admin" else "user")
+
+
+from fastapi import Depends, HTTPException  # noqa: E402
+
+
+def require_admin(p: Principal = Depends(get_principal)) -> Principal:
+    if p.role != "admin":
+        raise HTTPException(403, "Administrator role required")
+    return p

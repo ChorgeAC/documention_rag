@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     embed_dim: int = 1024
 
     max_upload_mb: int = 10
+    retrieval_top_k: int = 5
+    retrieval_min_score: float = 0.2
+    history_turns: int = 6
 
 
 settings = Settings()
