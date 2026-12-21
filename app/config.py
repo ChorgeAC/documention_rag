@@ -18,5 +18,7 @@ class Settings(BaseSettings):
     bedrock_chat_model: str = "amazon.nova-lite-v1:0"
     embed_dim: int = 1024
 
+    max_upload_mb: int = 10
+
 
 settings = Settings()

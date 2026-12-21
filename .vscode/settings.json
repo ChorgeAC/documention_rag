@@ -1,0 +1,23 @@
+{
+  "sqltools.connections": [
+    {
+      "pgOptions": {
+        "ssl": {
+          "rejectUnauthorized": true,
+          "ca": "certs/global-bundle.pem"
+        }
+      },
+      "ssh": "Disabled",
+      "previewLimit": 50,
+      "server": "atlas-db.c56k2gasu896.ap-southeast-2.rds.amazonaws.com",
+      "port": 5432,
+      "sshOptions": {
+        "port": 22
+      },
+      "driver": "PostgreSQL",
+      "name": "atlas-db",
+      "database": "ragdb",
+      "username": "postgres"
+    }
+  ]
+}
