@@ -71,3 +71,13 @@ body.not-admin .admin-only{display:none}
 .pw input{flex:1;padding-right:62px}
 .pw-toggle{position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:0;color:var(--muted);cursor:pointer;font:inherit;font-size:12px;padding:4px 8px}
 .pw-toggle:hover{color:var(--text)}
+
+/* global loading bar: visible while any API call is in flight */
+#loader{position:fixed;top:0;left:0;right:0;height:3px;z-index:50;overflow:hidden;opacity:0;transition:opacity .15s}
+#loader.on{opacity:1}
+#loader::after{content:"";position:absolute;top:0;bottom:0;width:35%;background:var(--accent);animation:slide 1s ease-in-out infinite}
+@keyframes slide{0%{left:-35%}100%{left:100%}}
+.typing::after{content:"";display:inline-block;width:1.2em;text-align:left;animation:dots 1.2s steps(4,end) infinite}
+@keyframes dots{0%{content:""}25%{content:"."}50%{content:".."}75%{content:"..."}}
+.loading-row td{color:var(--muted);text-align:center;padding:18px}
+button:disabled{cursor:progress}

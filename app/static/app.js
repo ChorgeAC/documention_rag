@@ -37,10 +37,16 @@ function authHeaders() {
   return authMode === 'cognito' ? { Authorization: `Bearer ${tokens?.id_token || ''}` }
     : { 'X-User-Id': ident.user, 'X-Role': ident.role, 'X-Tenant-Id': ident.tenant };
 }
-async function api(path, opts = {}, retried = false) {
+let inflight = 0;
+async function api(path, opts = {}, retried = false) {    // every call shows the global loading bar
+  inflight++; $('#loader').classList.add('on');
+  try { return await _api(path, opts, retried); }
+  finally { if (--inflight === 0) $('#loader').classList.remove('on'); }
+}
+async function _api(path, opts = {}, retried = false) {
   const r = await fetch(path, { ...opts, headers: { ...authHeaders(), ...(opts.headers || {}) } });
   if (r.status === 401 && authMode === 'cognito' && !path.startsWith('/auth/')) {
-    if (!retried && await refreshTokens()) return api(path, opts, true);
+    if (!retried && await refreshTokens()) return _api(path, opts, true);
     saveTokens(null); showLogin('Session expired. Please sign in again.'); throw new Error('Not signed in');
   }
   let data = null; try { data = await r.json(); } catch { /* empty body */ }
@@ -62,7 +68,8 @@ async function postJson(path, body) {
 $('#login-form').onsubmit = async (e) => {
   e.preventDefault();
   const email = $('#login-email').value.trim(), pw = $('#login-password').value;
-  $('#login-btn').disabled = true;
+  const btn = $('#login-btn'), label = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Please wait…';
   try {
     let d;
     if (pendingChallenge) {
@@ -80,7 +87,7 @@ $('#login-form').onsubmit = async (e) => {
     $('#login-password').value = ''; $('#login-new').value = '';
     saveTokens(d); await enterApp();
   } catch (err) { showLogin(err.message, true); }
-  finally { $('#login-btn').disabled = false; }
+  finally { btn.disabled = false; btn.textContent = pendingChallenge ? 'Set password & sign in' : 'Sign in'; }
 };
 document.querySelectorAll('.pw-toggle').forEach((b) => b.onclick = () => {
   const inp = document.getElementById(b.dataset.target), show = inp.type === 'password';
@@ -106,6 +113,11 @@ function el(tag, props = {}, ...kids) {           // safe DOM builder: text is n
   const e = Object.assign(document.createElement(tag), props);
   kids.flat().forEach((k) => e.append(k));
   return e;
+}
+
+function loadingRow(tbodySel, cols) {   // only when empty, so polling refreshes don't flicker
+  const t = $(tbodySel);
+  if (!t.children.length) t.append(el('tr', { className: 'loading-row' }, el('td', { colSpan: cols, textContent: 'Loading…' })));
 }
 
 // ---- tabs ----
@@ -164,7 +176,7 @@ $('#chat-form').onsubmit = async (e) => {
   if (!text || busy) return;
   busy = true; $('#send').disabled = true; input.value = ''; autosize();
   addMsg('user', text);
-  const pending = addMsg('assistant', 'Thinking…');
+  const pending = addMsg('assistant', 'Thinking'); pending.classList.add('typing');
   try {
     const r = await api('/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ message: text, ...(convId ? { conversation_id: convId } : {}) }) });
@@ -219,6 +231,7 @@ $('#file').onchange = async (e) => {
 };
 function setUpload(msg, bad) { const s = $('#upload-msg'); s.textContent = msg; s.style.color = bad ? 'var(--bad)' : ''; }
 async function loadDocs() {
+  loadingRow('#docs', 5);
   try {
     const docs = await api('/documents');
     $('#docs').replaceChildren(...docs.map((d) => el('tr', {},
@@ -237,6 +250,7 @@ $('#approval-filter').onchange = loadApprovals;
 async function loadApprovals() {
   const st = $('#approval-filter').value;
   $('#approval-note').textContent = ident.role === 'admin' ? 'Showing all requests in this workspace.' : 'Showing your requests. Admins decide them.';
+  loadingRow('#approvals', 6);
   try {
     const rows = await api('/approvals' + (st ? '?status=' + st : ''));
     $('#approvals').replaceChildren(...rows.map((a) => {
@@ -271,13 +285,16 @@ function inviteNote(sel, r, what) {
 function fail(sel, err) { const m = $(sel); m.textContent = err.message; m.style.color = 'var(--bad)'; }
 $('#invite-form').onsubmit = async (e) => {
   e.preventDefault();
+  const b = e.submitter; if (b) { b.disabled = true; b.textContent = 'Inviting…'; }
   try {
     const r = await api('/team/invite', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: $('#invite-email').value.trim() }) });
     $('#invite-email').value = ''; inviteNote('#invite-msg', r, 'Member'); loadTeam();
   } catch (err) { fail('#invite-msg', err); }
+  finally { if (b) { b.disabled = false; b.textContent = 'Invite member'; } }
 };
 async function loadTeam() {
+  loadingRow('#team', 5);
   try {
     const rows = await api('/team');
     $('#team').replaceChildren(...rows.map((u) => {
@@ -297,13 +314,16 @@ async function loadTeam() {
 // ---- organizations (super admin) ----
 $('#org-form').onsubmit = async (e) => {
   e.preventDefault();
+  const b = e.submitter; if (b) { b.disabled = true; b.textContent = 'Creating…'; }
   try {
     const r = await api('/platform/tenants', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: $('#org-name').value.trim(), admin_email: $('#org-admin').value.trim() }) });
     $('#org-name').value = ''; $('#org-admin').value = ''; inviteNote('#org-msg', r, `Admin for "${r.name}"`); loadPlatform();
   } catch (err) { fail('#org-msg', err); }
+  finally { if (b) { b.disabled = false; b.textContent = 'Create organization'; } }
 };
 async function loadPlatform() {
+  loadingRow('#orgs', 7);
   try {
     const rows = await api('/platform/tenants');
     $('#orgs').replaceChildren(...rows.map((o) => {
@@ -325,6 +345,7 @@ const card = (title, big, rows = []) => el('div', { className: 'card' }, el('h3'
   big != null ? el('div', { className: 'big', textContent: big }) : '',
   rows.map(([k, v]) => el('div', { className: 'row' }, el('span', { textContent: k }), el('b', { textContent: v }))));
 async function loadMetrics() {
+  $('#metric-cards').replaceChildren(el('div', { className: 'muted', textContent: 'Loading…' }));
   try {
     const m = await api('/metrics?days=' + $('#metrics-days').value);
     const obj = (o) => Object.entries(o).length ? Object.entries(o) : [['none', 0]];

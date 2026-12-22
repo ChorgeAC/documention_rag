@@ -122,6 +122,7 @@ Server-side calls need AWS creds allowed for `cognito-idp:AdminCreateUser, Admin
 - Generation: Nova Lite via Bedrock `converse`, system prompt forces answering only from numbered context with `[n]` citations and treats context/question as untrusted data.
 - **Chat searches ALL ready documents in the tenant.** There is deliberately NO per-document filter (`document_ids` was proposed and the user said to keep it general for now; per-user/department document permissions are a future item).
 - Memory: last `HISTORY_TURNS*2` (12) non-blocked messages of the conversation; conversations are scoped to tenant+user.
+- **Other-organization requests are refused deterministically** (`guardrails.other_org_reference`, run first in `input_guard`): a question naming another tenant ("…from the default organization") or saying "another organization" gets a fixed refusal without calling the model. Reason: Nova Lite echoed the user's wording ("the default organization's holidays") even though the sources were the caller's own documents; a prompt instruction did not fix it. Retrieval itself was never cross-tenant.
 - Guardrails (`guardrails.py`) are **regex heuristics, not a security boundary** — say so to users. "Password policy/reset" questions must stay allowed (negative lookahead in `SECRET_REQUEST`). HITL classification only fires on imperative requests (delete/modify + document/policy), not on questions.
 
 ## 10. Frontend (`app/static`)

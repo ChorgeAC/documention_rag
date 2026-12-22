@@ -61,3 +61,26 @@ def classify_sensitive(text: str) -> str | None:
     if _MODIFY.search(text):
         return "modify_policy"
     return None
+
+
+# --- references to another organization -----------------------------------------------------
+REFUSAL_OTHER_ORG = ("I can only answer from your own organization's documents. "
+                     "I can't access, name or compare other organizations.")
+_ORG_WORD = r"(?:organi[sz]ations?|orgs?|compan(?:y|ies)|workspaces?|tenants?|accounts?)"
+_GENERIC_OTHER = re.compile(rf"\b(?:other|another|different|any other)\s+{_ORG_WORD}\b", _I)
+
+
+def other_org_reference(text: str, other_tenants: list[tuple[str, str]]) -> bool:
+    """True if the text asks about a different organization, e.g. "from the default organization",
+    "acme company's policy", or "another organization". other_tenants = [(id, display name)]."""
+    if _GENERIC_OTHER.search(text):
+        return True
+    for tid, name in other_tenants:
+        for label in {tid, name}:
+            label = (label or "").strip()
+            if len(label) < 3:
+                continue
+            n = re.escape(label)
+            if re.search(rf"\b{n}\s+{_ORG_WORD}\b|\b{_ORG_WORD}\s+(?:named\s+|called\s+)?{n}\b", text, _I):
+                return True
+    return False
