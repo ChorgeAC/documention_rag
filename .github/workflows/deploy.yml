@@ -1,0 +1,45 @@
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write   # GitHub OIDC -> AWS (no stored AWS keys)
+  contents: read
+
+env:
+  AWS_REGION: ap-southeast-2
+  ECR_REPO: atlas-rag
+  ECS_CLUSTER: atlas
+  API_SERVICE: atlas-api
+  WORKER_SERVICE: atlas-worker
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push image
+        run: |
+          IMAGE=${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPO }}
+          docker build -t $IMAGE:${{ github.sha }} -t $IMAGE:latest .
+          docker push $IMAGE:${{ github.sha }}
+          docker push $IMAGE:latest
+
+      # Task definitions use the :latest tag, so a forced new deployment pulls the new image.
+      - name: Roll out API and worker
+        run: |
+          aws ecs update-service --cluster $ECS_CLUSTER --service $API_SERVICE --force-new-deployment > /dev/null
+          aws ecs update-service --cluster $ECS_CLUSTER --service $WORKER_SERVICE --force-new-deployment > /dev/null
