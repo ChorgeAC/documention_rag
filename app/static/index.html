@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas Enterprise AI</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="login" hidden>
+  <form id="login-form">
+    <h2>Atlas <span>Enterprise AI</span></h2>
+    <input id="login-email" type="email" placeholder="Email" autocomplete="username" required>
+    <div class="pw"><input id="login-password" type="password" placeholder="Password" autocomplete="current-password" required><button type="button" class="pw-toggle" data-target="login-password" aria-label="Show password">Show</button></div>
+    <div class="pw" id="login-new-wrap" hidden><input id="login-new" type="password" placeholder="Choose a new password (min 12 chars)" autocomplete="new-password"><button type="button" class="pw-toggle" data-target="login-new" aria-label="Show password">Show</button></div>
+    <button id="login-btn" type="submit">Sign in</button>
+    <div id="login-msg" class="muted"></div>
+  </form>
+</div>
+<aside id="sidebar">
+  <h1>Atlas <span>Enterprise AI</span></h1>
+  <nav>
+    <button data-tab="chat" data-roles="member admin" class="active">Chat</button>
+    <button data-tab="documents" data-roles="member admin">Documents</button>
+    <button data-tab="approvals" data-roles="member admin">Approvals</button>
+    <button data-tab="metrics" data-roles="admin">Metrics</button>
+    <button data-tab="team" data-roles="admin">Team</button>
+    <button data-tab="platform" data-roles="super_admin">Organizations</button>
+  </nav>
+  <div id="convos-wrap">
+    <div class="side-title">Conversations <button id="new-chat" title="New chat">＋</button></div>
+    <ul id="convos"></ul>
+  </div>
+  <div id="account" hidden>
+    <div class="side-title">Signed in</div>
+    <div id="who" class="muted"></div>
+    <button id="logout">Sign out</button>
+  </div>
+  <div id="signin">
+    <div class="side-title">Sign in as</div>
+    <input id="user-id" placeholder="user id" autocomplete="off">
+    <select id="role"><option value="member">member</option><option value="admin">admin</option><option value="super_admin">super admin</option></select>
+    <input id="tenant-id" placeholder="tenant" autocomplete="off">
+    <button id="apply-id">Apply</button>
+    <small>Demo identity only. Real login is not implemented.</small>
+  </div>
+</aside>
+
+<main>
+  <section id="tab-chat" class="tab active">
+    <div id="messages"><div class="empty">Ask a question about your documents.</div></div>
+    <form id="chat-form">
+      <textarea id="chat-input" rows="1" maxlength="2000" placeholder="Ask a question…  (Enter to send, Shift+Enter for new line)"></textarea>
+      <button id="send" type="submit">Send</button>
+    </form>
+  </section>
+
+  <section id="tab-documents" class="tab">
+    <div class="toolbar">
+      <label class="btn admin-only">Upload document
+        <input type="file" id="file" accept=".pdf,.txt,.md,.docx" hidden>
+      </label>
+      <span id="upload-msg" class="muted"><span class="member-note">Only administrators can upload documents. </span>PDF, DOCX, TXT or MD. Max <span id="max-mb">10</span> MB.</span>
+    </div>
+    <table>
+      <thead><tr><th>File</th><th>Status</th><th>Chunks</th><th>Size</th><th>Uploaded</th></tr></thead>
+      <tbody id="docs"></tbody>
+    </table>
+  </section>
+
+  <section id="tab-approvals" class="tab">
+    <div class="toolbar">
+      <select id="approval-filter">
+        <option value="pending">Pending</option><option value="">All</option>
+        <option value="approved">Approved</option><option value="rejected">Rejected</option>
+      </select>
+      <span class="muted" id="approval-note"></span>
+    </div>
+    <table>
+      <thead><tr><th>Type</th><th>Request</th><th>By</th><th>Status</th><th>Created</th><th></th></tr></thead>
+      <tbody id="approvals"></tbody>
+    </table>
+  </section>
+
+  <section id="tab-team" class="tab">
+    <form id="invite-form" class="toolbar">
+      <input id="invite-email" type="email" placeholder="member@company.com" required>
+      <button class="btn" type="submit">Invite member</button>
+      <span id="invite-msg" class="muted"></span>
+    </form>
+    <table>
+      <thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Invited by</th><th></th></tr></thead>
+      <tbody id="team"></tbody>
+    </table>
+  </section>
+
+  <section id="tab-platform" class="tab">
+    <form id="org-form" class="toolbar">
+      <input id="org-name" placeholder="Organization name" required minlength="2">
+      <input id="org-admin" type="email" placeholder="Admin email" required>
+      <button class="btn" type="submit">Create organization</button>
+      <span id="org-msg" class="muted"></span>
+    </form>
+    <table>
+      <thead><tr><th>Organization</th><th>ID</th><th>Status</th><th>Users</th><th>Documents</th><th>Answers (30d)</th><th></th></tr></thead>
+      <tbody id="orgs"></tbody>
+    </table>
+  </section>
+
+  <section id="tab-metrics" class="tab">
+    <div class="toolbar">
+      <select id="metrics-days"><option value="1">Last 24 h</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option></select>
+      <button id="metrics-refresh" class="btn">Refresh</button>
+    </div>
+    <div id="metric-cards" class="cards"></div>
+  </section>
+</main>
+<div id="toast"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

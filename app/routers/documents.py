@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from app import s3
 from app.config import settings
 from app.db import audit, get_conn
-from app.deps import Principal, get_principal
+from app.deps import Principal, get_principal, require_admin
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -48,7 +48,7 @@ def _check_content(ext: str, data: bytes) -> None:
 
 
 @router.post("/upload", status_code=201)
-async def upload(request: Request, file: UploadFile = File(...), p: Principal = Depends(get_principal)):
+async def upload(request: Request, file: UploadFile = File(...), p: Principal = Depends(require_admin)):
     """Multipart upload: validate type and size, store in S3, create an 'uploaded' document row."""
     if not settings.s3_bucket:
         raise HTTPException(500, "S3_BUCKET is not configured")

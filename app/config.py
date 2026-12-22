@@ -17,9 +17,19 @@ class Settings(BaseSettings):
     embed_dim: int = 1024
 
     max_upload_mb: int = 10
+
+    # "dev" = identity from X-* headers (INSECURE, local only). "cognito" = verified Cognito ID token.
+    auth_mode: str = "dev"
+    cognito_user_pool_id: str = ""
+    cognito_client_id: str = ""
+    cognito_region: str = ""  # defaults to aws_region
+    # LOCAL TESTING: show the temporary password in the API response instead of emailing the invitee.
+    invite_show_password: bool = False
     retrieval_top_k: int = 5
     retrieval_min_score: float = 0.2
     history_turns: int = 6
 
 
 settings = Settings()
+if not settings.cognito_region:
+    settings.cognito_region = settings.aws_region
