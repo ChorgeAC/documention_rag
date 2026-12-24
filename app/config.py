@@ -18,6 +18,15 @@ class Settings(BaseSettings):
 
     max_upload_mb: int = 10
 
+    # On-demand ingestion: when cluster + task definition are set, every upload starts a one-off Fargate
+    # task (`python -m worker.ingest --doc <id>`). Leave empty locally and run the worker by hand instead.
+    ingest_run_cluster: str = ""
+    ingest_run_taskdef: str = ""          # task definition family, e.g. "atlas-worker" (latest revision)
+    ingest_run_container: str = "worker"  # container name inside that task definition
+    ingest_run_subnets: str = ""          # comma-separated subnet ids
+    ingest_run_security_groups: str = ""  # comma-separated security group ids
+    ingest_run_public_ip: bool = True     # True when the subnets are public (no NAT)
+
     # "dev" = identity from X-* headers (INSECURE, local only). "cognito" = verified Cognito ID token.
     auth_mode: str = "dev"
     cognito_user_pool_id: str = ""

@@ -102,3 +102,31 @@ docker push <ACCOUNT_ID>.dkr.ecr.ap-southeast-2.amazonaws.com/atlas-rag:latest
 - Make RDS private, enable automated backups, consider RDS Proxy as task count grows.
 - AWS WAF on the ALB; rate limiting (not implemented in the app yet).
 - Costs to expect: Fargate tasks, ALB, NAT gateway (largest fixed cost if used), RDS, Bedrock usage.
+
+## 12. On-demand ingestion (one Fargate task per upload) — replaces the always-on worker
+Flow: upload -> API saves file + row (`uploaded`) -> API calls `ecs:RunTask` on the `atlas-worker` task definition with
+`python -m worker.ingest --doc <id> --only-uploaded` -> task ingests that document and exits (billed per second).
+A schedule runs `python -m worker.ingest --once` every 15 min as a safety net (failed launches, crashed tasks).
+It reuses the existing subnets, security group and image, so no new networking or RDS rule is needed.
+The feature is OFF until the `INGEST_RUN_*` env vars are set on `atlas-api`, so deploy the code first.
+
+**a) API task role (`atlasTaskRole`)** — add:
+- `ecs:RunTask` on `arn:aws:ecs:<region>:<account>:task-definition/atlas-worker:*` (condition `ArnEquals ecs:cluster` = the cluster ARN)
+- `iam:PassRole` on `atlasEcsExecutionRole` and `atlasTaskRole` (condition `iam:PassedToService = ecs-tasks.amazonaws.com`)
+
+**b) `atlas-api` task definition** — new revision with env vars:
+`INGEST_RUN_CLUSTER=atlas`, `INGEST_RUN_TASKDEF=atlas-worker`, `INGEST_RUN_CONTAINER=worker`,
+`INGEST_RUN_SUBNETS=<subnet-a>,<subnet-b>`, `INGEST_RUN_SECURITY_GROUPS=<task-sg>`, `INGEST_RUN_PUBLIC_IP=true` (public subnets, no NAT).
+Update the `atlas-api` service to the new revision.
+
+**c) Safety-net schedule (EventBridge Scheduler)** — rate(15 minutes), target ECS `RunTask` on cluster `atlas`,
+task definition `atlas-worker`, Fargate, same subnets/security group, public IP enabled, container override command
+`["python","-m","worker.ingest","--once"]`. Scheduler needs a role with `ecs:RunTask` + `iam:PassRole` (same two roles as above).
+
+**d) Verify, then retire the poller.** Upload a file: a new `atlas-worker` task appears under ECS -> Tasks, logs to
+`/ecs/atlas` (`worker/worker/<task-id>`), document goes `uploaded` -> `ready`. Then set the `atlas-worker` SERVICE desired
+count to 0 (keep the service and task definition: RunTask uses the task definition, and the deploy workflow still updates both).
+
+Notes: each upload = one task start (~30-60 s before ingestion begins). Many simultaneous uploads start many tasks; if
+Fargate vCPU quota or Bedrock throttling refuses some, the safety-net schedule finishes them. Local dev is unchanged: leave
+`INGEST_RUN_*` empty and run `python -m worker.ingest`.

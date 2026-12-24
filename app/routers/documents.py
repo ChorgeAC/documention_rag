@@ -6,7 +6,9 @@ import zipfile
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 
-from app import s3
+from starlette.concurrency import run_in_threadpool
+
+from app import ingest_launcher, s3
 from app.config import settings
 from app.db import audit, get_conn
 from app.deps import Principal, get_principal, require_admin
@@ -87,6 +89,8 @@ async def upload(request: Request, file: UploadFile = File(...), p: Principal = 
         )
         audit(conn, p.tenant_id, "document.uploaded", p.user_id, "document", str(doc_id),
               {"filename": filename, "size_bytes": len(data)})
+    # After the commit above, so the task can never look for a row that doesn't exist yet.
+    await run_in_threadpool(ingest_launcher.launch, str(doc_id))
     return {"document_id": str(doc_id), "filename": filename, "size_bytes": len(data), "status": "uploaded"}
 
 

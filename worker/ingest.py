@@ -4,6 +4,7 @@ Run from D:\\RAG:
     python -m worker.ingest            # poll forever
     python -m worker.ingest --once     # process everything pending, then exit
     python -m worker.ingest --doc <id> # (re)process one document
+    python -m worker.ingest --doc <id> --only-uploaded   # same, but only if still 'uploaded' (used by the API launcher)
 """
 import argparse
 import logging
@@ -21,13 +22,16 @@ STALE_MINUTES = 15
 POLL_SECONDS = 5
 
 
-def claim_next(doc_id: str | None = None):
-    """Atomically take one 'uploaded' document (SKIP LOCKED lets several workers run safely)."""
+def claim_next(doc_id: str | None = None, reprocess: bool = True):
+    """Atomically take one 'uploaded' document (SKIP LOCKED lets several workers run safely).
+    With doc_id, `reprocess=False` takes it only if still 'uploaded' (used for tasks launched by the API,
+    so a late or duplicate launch can't redo a finished document); `reprocess=True` also re-takes ready/failed."""
+    statuses = ["uploaded", "ready", "failed"] if reprocess else ["uploaded"]
     with db.get_conn() as conn:
         if doc_id:
             row = conn.execute(
                 "UPDATE documents SET status='processing', error=NULL, updated_at=now() "
-                "WHERE id=%s AND status IN ('uploaded','ready','failed') RETURNING *", (doc_id,)).fetchone()
+                "WHERE id=%s AND status = ANY(%s) RETURNING *", (doc_id, statuses)).fetchone()
         else:
             row = conn.execute(
                 "UPDATE documents SET status='processing', error=NULL, updated_at=now() WHERE id = ("
@@ -79,13 +83,18 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--doc")
+    ap.add_argument("--only-uploaded", action="store_true",
+                    help="with --doc: skip (exit 0) unless the document is still 'uploaded'")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     db.open_pool()
     try:
         if args.doc:
-            doc = claim_next(args.doc)
+            doc = claim_next(args.doc, reprocess=not args.only_uploaded)
             if not doc:
+                if args.only_uploaded:
+                    log.info("skip %s (not in 'uploaded' state: already handled)", args.doc)
+                    return
                 sys.exit("Document not found or currently processing")
             process(doc)
             return

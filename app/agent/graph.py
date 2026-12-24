@@ -117,11 +117,15 @@ def rewrite_query(state: State) -> dict:
     q, hist = state["question"], state.get("history") or []
     if not hist:
         return {"standalone": q}
-    convo = "\n".join(f"{m['role']}: {m['content'][:500]}" for m in hist[-6:])
+    # Recent turns only; assistant answers are shortened so an earlier (possibly wrong) answer cannot dominate.
+    convo = "\n".join(f"{m['role']}: {m['content'][:200 if m['role'] == 'assistant' else 400]}" for m in hist[-4:])
     try:
         out = bedrock.converse(
-            "Rewrite the user's last message as one standalone search question, resolving pronouns and "
-            "references using the conversation. Output only the rewritten question.",
+            "You rewrite the user's LAST message into one standalone search query for a document search. "
+            "Rules: (1) The last message is the most important; keep its exact topic and keywords (typos fixed). "
+            "(2) Only if it refers back to earlier turns (it, that, so, also, then, what about...), add the missing "
+            "subject from the conversation. (3) If it is already self-contained, return it unchanged. "
+            "(4) Never answer it. Output only the query.",
             [{"role": "user", "text": f"Conversation:\n{convo}\n\nLast message: {q}"}],
             max_tokens=120, temperature=0)
         return {"standalone": out.strip().strip('"') or q}
@@ -132,8 +136,17 @@ def rewrite_query(state: State) -> dict:
 
 @traced
 def retrieve(state: State) -> dict:
-    vec = bedrock.embed(state["standalone"])
-    hits = vectorstore.query(state["tenant_id"], vec, settings.retrieval_top_k)
+    k = settings.retrieval_top_k
+    queries = [state["standalone"]]
+    if state["question"].strip().lower() != state["standalone"].strip().lower():
+        queries.append(state["question"])  # also search the raw wording, in case the rewrite drifted
+    merged: dict = {}
+    for q in queries:
+        for h in vectorstore.query(state["tenant_id"], bedrock.embed(q), k):
+            key = (h["doc_id"], h["chunk_idx"])
+            if key not in merged or h["score"] > merged[key]["score"]:
+                merged[key] = h
+    hits = sorted(merged.values(), key=lambda h: h["score"], reverse=True)[:k]
     hits = [h for h in hits if h["score"] >= settings.retrieval_min_score]
     if not hits:
         return {"chunks": [], "answer": NO_ANSWER, "sources": [], "event": "chat.no_context"}
@@ -146,8 +159,11 @@ def generate(state: State) -> dict:
     ctx = "\n\n".join(
         f"[{i}] ({c['filename']}{', p.' + str(c['page']) if c.get('page') else ''})\n{c['text']}"
         for i, c in enumerate(chunks, 1))
+    prior = "\n".join(f"{m['role']}: {m['content'][:300]}" for m in (state.get("history") or [])[-4:])
+    convo = f"Earlier conversation (for resolving references only, not a source of facts):\n{prior}\n\n" if prior else ""
     answer = bedrock.converse(SYSTEM_PROMPT,
-                              [{"role": "user", "text": f"Context:\n{ctx}\n\nQuestion: {state['standalone']}"}])
+                              [{"role": "user", "text": f"Context:\n{ctx}\n\n{convo}Question: {state['question']}"
+                                                        f"\n(Search query used: {state['standalone']})"}])
     sources = [{"n": i, "doc_id": c["doc_id"], "filename": c["filename"], "page": c.get("page"),
                 "chunk_idx": c["chunk_idx"], "score": round(float(c["score"]), 3)}
                for i, c in enumerate(chunks, 1)]
