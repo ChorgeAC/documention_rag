@@ -1,6 +1,6 @@
 # Deploying Atlas on AWS (ECS Fargate)
 
-Region `ap-southeast-2`. Two ECS services from ONE image: **api** (behind an ALB) and **worker** (no load balancer).
+Region `ap-southeast-2`. One image, one ECS service: **api** (behind an ALB). Ingestion runs as one-off `atlas-worker` tasks started by the API (see section 12).
 Replace `<ACCOUNT_ID>`, `<VPC_ID>`, subnet and security-group IDs with your own. Never put secret values in git.
 
 ## 0. Prerequisites
@@ -125,7 +125,8 @@ task definition `atlas-worker`, Fargate, same subnets/security group, public IP 
 
 **d) Verify, then retire the poller.** Upload a file: a new `atlas-worker` task appears under ECS -> Tasks, logs to
 `/ecs/atlas` (`worker/worker/<task-id>`), document goes `uploaded` -> `ready`. Then set the `atlas-worker` SERVICE desired
-count to 0 (keep the service and task definition: RunTask uses the task definition, and the deploy workflow still updates both).
+count to 0 to prove it works on its own, and finally delete the SERVICE (the deploy workflow no longer references it).
+KEEP the `atlas-worker` TASK DEFINITION: the API starts every one-off task from it, and each task pulls `:latest` when it starts.
 
 Notes: each upload = one task start (~30-60 s before ingestion begins). Many simultaneous uploads start many tasks; if
 Fargate vCPU quota or Bedrock throttling refuses some, the safety-net schedule finishes them. Local dev is unchanged: leave

@@ -14,7 +14,6 @@ env:
   ECR_REPO: atlas-rag
   ECS_CLUSTER: atlas
   API_SERVICE: atlas-api
-  WORKER_SERVICE: atlas-worker
 
 jobs:
   deploy:
@@ -39,7 +38,8 @@ jobs:
           docker push $IMAGE:latest
 
       # Task definitions use the :latest tag, so a forced new deployment pulls the new image.
-      - name: Roll out API and worker
+      # There is no worker service any more: the API starts one-off `atlas-worker` tasks per upload,
+      # and each of those pulls :latest when it starts, so only the API needs rolling out.
+      - name: Roll out API
         run: |
           aws ecs update-service --cluster $ECS_CLUSTER --service $API_SERVICE --force-new-deployment > /dev/null
-          aws ecs update-service --cluster $ECS_CLUSTER --service $WORKER_SERVICE --force-new-deployment > /dev/null
