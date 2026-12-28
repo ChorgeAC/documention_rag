@@ -22,7 +22,19 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title=settings.app_name, docs_url=None, redoc_url=None, lifespan=lifespan)
 STATIC = Path(__file__).parent / "static"
-app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+class RevalidatingStaticFiles(StaticFiles):
+    """Browsers must re-check before reusing a file (cheap 304 via ETag), so a deploy is never masked
+    by a stale cached app.js / style.css."""
+
+    def file_response(self, *args, **kwargs):
+        resp = super().file_response(*args, **kwargs)
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+
+app.mount("/static", RevalidatingStaticFiles(directory=STATIC), name="static")
 app.include_router(auth_router.router)
 app.include_router(documents.router)
 app.include_router(chat.router)
@@ -35,7 +47,7 @@ app.include_router(platform.router)
 
 @app.get("/", include_in_schema=False)
 def index():
-    return FileResponse(STATIC / "index.html")
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/health")

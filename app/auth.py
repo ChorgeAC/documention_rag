@@ -1,4 +1,5 @@
 """Amazon Cognito: ID-token verification and password login helpers."""
+import logging
 import re
 import time
 
@@ -9,6 +10,7 @@ from fastapi import HTTPException
 
 from app.config import settings
 
+log = logging.getLogger("auth")
 _TENANT_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 _jwks = None
 _tenant_cache: dict[str, float] = {}   # tenant_id -> expiry (known-good tenants only)
@@ -155,6 +157,38 @@ def set_new_password(email: str, new_password: str, session: str) -> dict:
     except ClientError as e:
         _raise(e)
     return _tokens(r["AuthenticationResult"])
+
+
+def forgot_password(email: str) -> None:
+    """Ask Cognito to email a 6-digit reset code. Never reveals whether the account exists:
+    unknown user, no verified email, disabled user and per-user limits all look like success."""
+    try:
+        _idp().forgot_password(ClientId=settings.cognito_client_id, Username=email)
+    except ClientError as e:
+        code = e.response["Error"]["Code"]
+        if code == "TooManyRequestsException":
+            raise HTTPException(429, "Too many attempts. Try again later.")
+        log.info("forgot_password: no code sent (%s)", code)  # code only, never the email address
+
+
+def reset_password(email: str, code: str, new_password: str) -> dict:
+    """Finish the reset with the emailed code. Wrong code and unknown user give the same message."""
+    try:
+        _idp().confirm_forgot_password(ClientId=settings.cognito_client_id, Username=email,
+                                       ConfirmationCode=code, Password=new_password)
+    except ClientError as e:
+        err = e.response["Error"]
+        c = err["Code"]
+        if c in ("CodeMismatchException", "UserNotFoundException"):
+            raise HTTPException(400, "Invalid verification code")
+        if c == "ExpiredCodeException":
+            raise HTTPException(400, "This code has expired. Request a new one.")
+        if c in ("InvalidPasswordException", "InvalidParameterException"):
+            raise HTTPException(400, err["Message"])
+        if c in ("TooManyFailedAttemptsException", "LimitExceededException", "TooManyRequestsException"):
+            raise HTTPException(429, "Too many attempts. Try again later.")
+        raise HTTPException(400, "Could not reset the password")
+    return {"ok": True}
 
 
 def refresh(refresh_token: str) -> dict:

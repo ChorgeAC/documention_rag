@@ -59,6 +59,8 @@ body.not-admin .admin-only{display:none}
 #login-form input[hidden]{display:none}
 #login-btn{background:var(--accent);border:1px solid var(--accent);color:var(--text);border-radius:8px;padding:9px;cursor:pointer;font:inherit}
 #login-msg{min-height:18px}#login-msg.bad{color:var(--bad)}
+.linkbtn{background:none;border:0;color:var(--muted);cursor:pointer;font:inherit;font-size:12px;text-align:left;padding:0}
+.linkbtn:hover{color:var(--text);text-decoration:underline}.linkbtn[hidden]{display:none}
 #account{display:flex;flex-direction:column;gap:6px}#account[hidden]{display:none}
 #logout{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px;cursor:pointer;font:inherit}
 #signin[hidden]{display:none}

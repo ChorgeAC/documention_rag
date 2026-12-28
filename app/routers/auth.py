@@ -19,6 +19,16 @@ class NewPasswordIn(BaseModel):
     session: str = Field(min_length=10, max_length=4096)
 
 
+class ForgotIn(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+
+
+class ResetIn(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    code: str = Field(min_length=4, max_length=12)
+    new_password: str = Field(min_length=8, max_length=256)
+
+
 class RefreshIn(BaseModel):
     refresh_token: str = Field(min_length=10, max_length=4096)
 
@@ -44,6 +54,20 @@ def new_password(body: NewPasswordIn):
     """Completes the first-login step for users created by an admin with a temporary password."""
     _need_cognito()
     return auth.set_new_password(body.email.strip().lower(), body.new_password, body.session)
+
+
+@router.post("/forgot-password")
+def forgot_password(body: ForgotIn):
+    """Emails a reset code. Same response whether or not the account exists (no user enumeration)."""
+    _need_cognito()
+    auth.forgot_password(body.email.strip().lower())
+    return {"message": "If an account exists for that email, a verification code has been sent."}
+
+
+@router.post("/reset-password")
+def reset_password(body: ResetIn):
+    _need_cognito()
+    return auth.reset_password(body.email.strip().lower(), body.code.strip(), body.new_password)
 
 
 @router.post("/refresh")

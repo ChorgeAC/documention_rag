@@ -65,8 +65,43 @@ async function postJson(path, body) {
   if (!r.ok) throw new Error(typeof d.detail === 'string' ? d.detail : 'Request failed');
   return d;
 }
+// ---- forgot password: 'request' (enter email) -> 'confirm' (code + new password) -> back to sign in ----
+let resetMode = null;
+const RESET_LABEL = { request: 'Send reset code', confirm: 'Reset password' };
+function setResetMode(mode) {
+  resetMode = mode;
+  pendingChallenge = null;
+  const reset = mode !== null;
+  $('#login-pw-wrap').hidden = reset; $('#login-password').required = !reset;
+  $('#login-code').hidden = mode !== 'confirm'; $('#login-code').required = mode === 'confirm';
+  $('#login-new-wrap').hidden = mode !== 'confirm'; $('#login-new').required = mode === 'confirm';
+  $('#forgot-link').hidden = reset; $('#back-link').hidden = !reset;
+  $('#login-btn').textContent = reset ? RESET_LABEL[mode] : 'Sign in';
+  if (!reset) { $('#login-code').value = ''; $('#login-new').value = ''; }
+}
+$('#forgot-link').onclick = () => { setResetMode('request'); showLogin('Enter your email and we will send you a verification code.'); $('#login-email').focus(); };
+$('#back-link').onclick = () => { setResetMode(null); showLogin(''); };
+async function handleReset() {
+  const email = $('#login-email').value.trim(), btn = $('#login-btn');
+  btn.disabled = true; btn.textContent = 'Please wait…';
+  try {
+    if (resetMode === 'request') {
+      const d = await postJson('/auth/forgot-password', { email });
+      setResetMode('confirm');
+      showLogin(d.message + ' Enter it below with your new password.');
+      $('#login-code').focus();
+    } else {
+      await postJson('/auth/reset-password', { email, code: $('#login-code').value.trim(), new_password: $('#login-new').value });
+      setResetMode(null); $('#login-password').value = '';
+      showLogin('Password changed. Sign in with your new password.');
+    }
+  } catch (err) { showLogin(err.message, true); }
+  finally { btn.disabled = false; btn.textContent = resetMode ? RESET_LABEL[resetMode] : 'Sign in'; }
+}
+
 $('#login-form').onsubmit = async (e) => {
   e.preventDefault();
+  if (resetMode) return handleReset();
   const email = $('#login-email').value.trim(), pw = $('#login-password').value;
   const btn = $('#login-btn'), label = btn.textContent;
   btn.disabled = true; btn.textContent = 'Please wait…';

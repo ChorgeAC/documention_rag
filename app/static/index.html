@@ -12,9 +12,12 @@
   <form id="login-form">
     <h2>Atlas <span>Enterprise AI</span></h2>
     <input id="login-email" type="email" placeholder="Email" autocomplete="username" required>
-    <div class="pw"><input id="login-password" type="password" placeholder="Password" autocomplete="current-password" required><button type="button" class="pw-toggle" data-target="login-password" aria-label="Show password">Show</button></div>
+    <div class="pw" id="login-pw-wrap"><input id="login-password" type="password" placeholder="Password" autocomplete="current-password" required><button type="button" class="pw-toggle" data-target="login-password" aria-label="Show password">Show</button></div>
+    <input id="login-code" type="text" inputmode="numeric" placeholder="Verification code from your email" autocomplete="one-time-code" maxlength="12" hidden>
     <div class="pw" id="login-new-wrap" hidden><input id="login-new" type="password" placeholder="Choose a new password (min 12 chars)" autocomplete="new-password"><button type="button" class="pw-toggle" data-target="login-new" aria-label="Show password">Show</button></div>
     <button id="login-btn" type="submit">Sign in</button>
+    <button id="forgot-link" type="button" class="linkbtn">Forgot password?</button>
+    <button id="back-link" type="button" class="linkbtn" hidden>Back to sign in</button>
     <div id="login-msg" class="muted"></div>
   </form>
 </div>

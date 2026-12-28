@@ -92,6 +92,7 @@ Cognito pool (region `ap-southeast-2`): pool `ap-southeast-2_LGKMyOCVv`, SPA app
 - Role = Cognito **group**: `super_admin` > `admin` > `member` (highest wins; no group ⇒ member).
 - Rule: `super_admin` ⇔ tenant `atlas-platform`; anyone else in that tenant (or a super_admin elsewhere) is rejected with 403.
 - Backend-mediated login: `POST /auth/login`, `/auth/new-password` (first login with temp password), `/auth/refresh`, `GET /auth/me`. No hosted UI / redirect URLs.
+- Forgot password: `POST /auth/forgot-password {email}` (Cognito emails a 6-digit code; response is identical whether or not the account exists) and `POST /auth/reset-password {email, code, new_password}`. Needs no IAM permission; relies on the pool's verified-email account recovery. Reset emails count toward Cognito's default sender limit (~50/day).
 - `user_id` = lowercase email (may switch to Cognito `sub` later — open idea).
 
 | Role | Can |
@@ -103,7 +104,7 @@ Cognito pool (region `ap-southeast-2`): pool `ap-southeast-2_LGKMyOCVv`, SPA app
 Server-side calls need AWS creds allowed for `cognito-idp:AdminCreateUser, AdminAddUserToGroup, AdminDisableUser, AdminEnableUser, AdminUserGlobalSignOut, AdminDeleteUser`. `INVITE_SHOW_PASSWORD=true` returns the temp password in the API response (local testing); otherwise Cognito emails it (default sender ≈ 50 emails/day; use SES for more).
 
 ## 7. API surface (all JSON unless noted)
-- Auth: `GET /auth/config`, `POST /auth/login`, `/auth/new-password`, `/auth/refresh`, `GET /auth/me`
+- Auth: `GET /auth/config`, `POST /auth/login`, `/auth/new-password`, `/auth/forgot-password`, `/auth/reset-password`, `/auth/refresh`, `GET /auth/me`
 - Documents: `POST /documents/upload` (**multipart**, admin only), `GET /documents`, `GET /documents/{id}`
 - Chat: `POST /chat {message, conversation_id?}`, `GET /conversations`, `GET /conversations/{id}`, `POST /feedback {message_id, rating ±1, comment?}`
 - Approvals: `GET /approvals?status=`, `POST /approvals/{id}/approve|reject` (admin)
@@ -135,7 +136,7 @@ Single page, vanilla JS, builds DOM with `textContent` (never `innerHTML`) so LL
 - **GlassFlow Rius tracing** — not implemented (need docs/credentials). No sensitive content should be exported by default.
 - **Postgres row-level security** as a second tenant-isolation layer — planned, not done. Isolation currently relies on every query filtering `tenant_id`.
 - Document **delete** endpoint and execution of approved requests — intentionally absent.
-- No rate limiting, no per-tenant quotas, no MFA, no password-reset UI, no SSO/SAML, no bulk user import. (Discussed for large orgs, e.g. 10,000 users: SSO federation, SES, pagination, department-level document access, Bedrock quotas.)
+- No rate limiting, no per-tenant quotas, no MFA, no SSO/SAML, no bulk user import. (Discussed for large orgs, e.g. 10,000 users: SSO federation, SES, pagination, department-level document access, Bedrock quotas.)
 - Worker is started by hand; production needs it as a managed service (ECS/Lambda+SQS).
 - Chat latency is ≈4–5 s (≈3 s retrieval incl. embedding + DB round trips on remote RDS).
 - Test data from development lives in the DB (`default` tenant: a few test documents/conversations). `tests/test_roles.py` cleans up its own rows.
