@@ -2,3 +2,6 @@
 __pycache__/
 *.pyc
 .env
+
+# evaluation set and run output (built from internal company documents)
+eval/

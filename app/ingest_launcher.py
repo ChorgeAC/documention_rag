@@ -36,6 +36,8 @@ def _ecs():
 def launch(doc_id: str) -> bool:
     """Run the worker image for one document. Returns True if ECS accepted the task."""
     if not enabled():
+        log.warning("ingest launcher is OFF (INGEST_RUN_CLUSTER/TASKDEF/SUBNETS not all set): %s waits for the "
+                    "scheduled sweeper or a manual `python -m worker.ingest --once`", doc_id)
         return False
     try:
         resp = _ecs().run_task(
@@ -57,6 +59,7 @@ def launch(doc_id: str) -> bool:
         if resp.get("failures"):
             log.error("ECS refused to start ingest for %s: %s (sweeper will retry)", doc_id, resp["failures"])
             return False
+        log.info("ingest task started for %s: %s", doc_id, [t.get("taskArn") for t in resp.get("tasks", [])])
         return True
     except Exception:  # noqa: BLE001 - see module docstring
         log.exception("could not start ingest task for %s (sweeper will retry)", doc_id)

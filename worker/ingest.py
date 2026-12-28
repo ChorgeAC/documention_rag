@@ -85,10 +85,22 @@ def main() -> None:
     ap.add_argument("--doc")
     ap.add_argument("--only-uploaded", action="store_true",
                     help="with --doc: skip (exit 0) unless the document is still 'uploaded'")
+    ap.add_argument("--reprocess-all", action="store_true",
+                    help="re-chunk and re-embed every ready/failed document (after a chunking change), then exit")
+    ap.add_argument("--tenant", help="with --reprocess-all: only this tenant")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     db.open_pool()
     try:
+        if args.reprocess_all:
+            # Documents are not searchable while 'processing'; each is swapped atomically when done.
+            with db.get_conn() as conn:
+                n = conn.execute(
+                    "UPDATE documents SET status='uploaded', updated_at=now() "
+                    "WHERE status IN ('ready','failed') AND (%s::text IS NULL OR tenant_id=%s)",
+                    (args.tenant, args.tenant)).rowcount
+            log.info("queued %d document(s) for reprocessing", n)
+            args.once = True
         if args.doc:
             doc = claim_next(args.doc, reprocess=not args.only_uploaded)
             if not doc:

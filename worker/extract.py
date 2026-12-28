@@ -2,8 +2,8 @@
 import io
 import re
 
-CHUNK_CHARS = 3200     # ~800 tokens
-OVERLAP_CHARS = 400    # ~100 tokens
+CHUNK_CHARS = 1000     # ~250 tokens: small enough that one chunk covers one topic (page-sized chunks mixed topics
+OVERLAP_CHARS = 150    # ~40 tokens   and scored too low in similarity search). Re-ingest documents after changing.
 MIN_CHARS = 40         # drop tiny fragments
 
 

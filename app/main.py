@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from pathlib import Path
@@ -10,6 +11,10 @@ from scalar_fastapi import get_scalar_api_reference
 from app import auth, db
 from app.config import settings
 from app.routers import approvals, auth as auth_router, chat, documents, feedback, metrics, platform, team
+
+
+# Without this, application INFO logs (agent node timings, ingest launches) are silently dropped.
+logging.basicConfig(level=logging.INFO, format="%(levelname)s:%(name)s: %(message)s")
 
 
 @asynccontextmanager

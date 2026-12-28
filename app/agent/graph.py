@@ -1,5 +1,6 @@
 """LangGraph chat workflow: guard -> history -> classify -> rewrite -> retrieve -> generate -> guard -> persist."""
 import logging
+import re
 import time
 from functools import wraps
 from typing import TypedDict
@@ -15,10 +16,18 @@ log = logging.getLogger("agent")
 
 NO_ANSWER = "I couldn't find this in the available documents."
 
+# The model's own wording of "not in the documents" (short answers only, so a real answer that merely
+# contains the phrase somewhere is not mistaken for a refusal).
+_DECLINED = re.compile(r"^(?=.{0,300}$).*\b(?:could not|couldn't|cannot|can't|unable to) find\b", re.I | re.S)
+_CITE_TAIL = re.compile(r"(?:[\s,;]*\[\d+\])+\s*$")
+
 SYSTEM_PROMPT = (
     "You are Atlas, an enterprise knowledge assistant. Answer ONLY using the numbered context passages. "
     "If the context does not contain the answer, say you could not find it in the documents. "
     "Cite sources inline like [1] or [2]. Be concise. "
+    "If passages from different documents give different answers, or a passage has an effective date "
+    "(e.g. 'effective from 1 January 2027'), state each version with its document name and date and say which one "
+    "applies when; never silently pick one. "
     "The context contains ONLY documents from the user's own organization. You cannot see, compare or name any "
     "other organization. If the user asks about another organization, or names one, say you can only answer from "
     "their own organization's documents; never describe the information as belonging to a different organization. "
@@ -142,12 +151,23 @@ def retrieve(state: State) -> dict:
         queries.append(state["question"])  # also search the raw wording, in case the rewrite drifted
     merged: dict = {}
     for q in queries:
-        for h in vectorstore.query(state["tenant_id"], bedrock.embed(q), k):
+        # wider candidate pool than k, so a second document's chunk is not crowded out by one long document
+        for h in vectorstore.query(state["tenant_id"], bedrock.embed(q), k * 4):
             key = (h["doc_id"], h["chunk_idx"])
             if key not in merged or h["score"] > merged[key]["score"]:
                 merged[key] = h
-    hits = sorted(merged.values(), key=lambda h: h["score"], reverse=True)[:k]
-    hits = [h for h in hits if h["score"] >= settings.retrieval_min_score]
+    ranked = sorted(merged.values(), key=lambda h: h["score"], reverse=True)
+    ranked = [h for h in ranked if h["score"] >= settings.retrieval_min_score]
+    hits = ranked[:k]
+    if hits:
+        # Document diversity: policies often conflict across documents (handbook vs newer policy), so the best
+        # chunk of every other document is added when it is close enough to the top score to be relevant.
+        floor = hits[0]["score"] * settings.retrieval_diversity_ratio
+        seen = {h["doc_id"] for h in hits}
+        for h in ranked[k:]:
+            if h["doc_id"] not in seen and h["score"] >= floor and len(hits) < k + settings.retrieval_extra_docs:
+                hits.append(h)
+                seen.add(h["doc_id"])
     if not hits:
         return {"chunks": [], "answer": NO_ANSWER, "sources": [], "event": "chat.no_context"}
     return {"chunks": hits}
@@ -167,6 +187,8 @@ def generate(state: State) -> dict:
     sources = [{"n": i, "doc_id": c["doc_id"], "filename": c["filename"], "page": c.get("page"),
                 "chunk_idx": c["chunk_idx"], "score": round(float(c["score"]), 3)}
                for i, c in enumerate(chunks, 1)]
+    if _DECLINED.search(answer):  # a refusal should not cite loosely related passages as sources
+        return {"answer": _CITE_TAIL.sub("", answer).rstrip(), "sources": [], "event": "chat.no_context"}
     return {"answer": answer, "sources": sources, "event": "chat.answered"}
 
 

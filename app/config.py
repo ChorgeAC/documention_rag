@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     invite_show_password: bool = False
     retrieval_top_k: int = 5
     retrieval_min_score: float = 0.2
+    retrieval_diversity_ratio: float = 0.6   # add another document's best chunk if score >= ratio * top score
+    retrieval_extra_docs: int = 3            # at most this many extra chunks beyond top_k for that
     history_turns: int = 6
 
 
