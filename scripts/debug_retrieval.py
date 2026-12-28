@@ -22,7 +22,14 @@ def main() -> None:
     n = int(sys.argv[3]) if len(sys.argv) > 3 else 15
     db.open_pool()
     try:
-        hits = vectorstore.query(tenant, bedrock.embed(question), n)
+        vec = bedrock.embed(question)
+        hits = vectorstore.query(tenant, vec, n)
+        try:
+            kw_hits = vectorstore.keyword_query(tenant, question, vec, n)
+        except Exception as e:  # migration 004 not applied yet
+            kw_hits, kw_err = [], str(e).splitlines()[0]
+        else:
+            kw_err = None
     finally:
         db.close_pool()
     print(f"min_score={settings.retrieval_min_score}  top_k={settings.retrieval_top_k}  tenant={tenant}\n")
@@ -31,6 +38,15 @@ def main() -> None:
         text = " ".join(h["text"].split())[:160]
         print(f"{mark}{i:>2}. {h['score']:.3f}  {h['filename'][:34]:<34} p.{h['page']} #{h['chunk_idx']}  {text}")
     print("\nx = below the cutoff (not sent to the model)")
+
+    print(f"\nKEYWORD matches (full-text; a chunk with cosine >= {settings.retrieval_kw_min_score} is kept even "
+          f"below the cutoff):")
+    if kw_err:
+        print(f"  keyword search unavailable: {kw_err}\n  (run  python scripts/migrate.py  to add migration 004)")
+    for i, h in enumerate(kw_hits, 1):
+        text = " ".join(h["text"].split())[:140]
+        print(f"   {i:>2}. kw={h['kw_score']:.3f} cos={h['score']:.3f}  {h['filename'][:30]:<30} "
+              f"p.{h['page']} #{h['chunk_idx']}  {text}")
 
 
 if __name__ == "__main__":

@@ -14,6 +14,11 @@ Checks per question:
   - expect_approval  an approval was (or was not) created
   - no_answer      answer contains "couldn't find" and no sources
   - source         for answerable questions, one cited source file matches the expected document
+Retrieval metrics (optional): run scripts/label_gold.py once to create eval/gold.json (the pages that contain each
+answer). Then every run reports, per question, the rank of the first correct page among the retrieved chunks, plus
+hit@5 and MRR overall.
+History: each run is saved to eval/runs/<timestamp>.json and compared with the previous run (fixed / broke /
+metric deltas). Compare like with like: use the same --only selection between runs.
 Needs only the standard library. Writes eval/last_run.json and prints a table by category.
 """
 import argparse
@@ -30,6 +35,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 EVAL_FILE = ROOT / "eval" / "eval_set.json"
 OUT_FILE = ROOT / "eval" / "last_run.json"
+GOLD_FILE = ROOT / "eval" / "gold.json"   # written by scripts/label_gold.py
+RUNS_DIR = ROOT / "eval" / "runs"         # one file per run, for before/after comparison
+HIT_K = 5
 
 # expected-source prefix in eval_set.json -> substring of the uploaded filename (lowercase)
 SOURCE_HINTS = {
@@ -47,6 +55,7 @@ def norm(s: str) -> str:
     return re.sub(r"(?<=\d),(?=\d)", "", s)
 
 
+ALIASES = {"f&f": ["full and final", "full & final"]}  # other accepted wordings of a keyword
 COULDNT_FIND = ("couldn't find", "could not find", "cannot find", "can't find", "unable to find",
                 "no information", "not mentioned", "not specified")
 
@@ -56,6 +65,8 @@ def contains(answer: str, kw: str) -> bool:
     if k == "couldn't find":
         return any(p in a for p in COULDNT_FIND)
     if k in a:
+        return True
+    if k in ALIASES and any(alt in a for alt in ALIASES[k]):
         return True
     if k in NUMBER_WORDS and re.search(rf"\b{NUMBER_WORDS[k]}\b", a):
         return True
@@ -110,6 +121,50 @@ def check(q: dict, resp: dict) -> list[str]:
     return fails
 
 
+def first_gold_rank(sources: list[dict], gold: list[dict]) -> int | None:
+    """1-based rank of the first retrieved chunk that sits on a gold page, else None."""
+    want = {(g["filename"], g["page"]) for g in gold}
+    for i, s in enumerate(sources, 1):
+        if (s.get("filename"), s.get("page")) in want:
+            return i
+    return None
+
+
+def retrieval_summary(results: list[dict]) -> dict:
+    ranked = [r for r in results if r.get("gold_rank", "n/a") != "n/a"]
+    if not ranked:
+        return {}
+    hits = sum(1 for r in ranked if r["gold_rank"] and r["gold_rank"] <= HIT_K)
+    mrr = sum(1 / r["gold_rank"] for r in ranked if r["gold_rank"]) / len(ranked)
+    return {"labeled": len(ranked), f"hit@{HIT_K}": round(hits / len(ranked), 3), "mrr": round(mrr, 3)}
+
+
+def summarize(results: list[dict]) -> dict:
+    lat = sorted(r["latency_ms"] for r in results if r["latency_ms"])
+    return {"passed": sum(r["passed"] for r in results), "total": len(results),
+            "median_latency_ms": lat[len(lat) // 2] if lat else 0, "retrieval": retrieval_summary(results)}
+
+
+def print_diff(prev: dict, cur_results: list[dict], cur_sum: dict) -> None:
+    prev_by_id = {r["id"]: r for r in prev["results"]}
+    common = [r for r in cur_results if r["id"] in prev_by_id]
+    if not common:
+        return
+    better = [r["id"] for r in common if r["passed"] and not prev_by_id[r["id"]]["passed"]]
+    worse = [r["id"] for r in common if not r["passed"] and prev_by_id[r["id"]]["passed"]]
+    p_sum = summarize([prev_by_id[r["id"]] for r in common])
+    c_sum = summarize(common)
+    print(f"\nCompared with previous run ({prev['ran_at']}, {len(common)} questions in common):")
+    print(f"  passed   {p_sum['passed']} -> {c_sum['passed']}")
+    print(f"  fixed    {', '.join(better) or '-'}")
+    print(f"  broke    {', '.join(worse) or '-'}")
+    pr, cr = p_sum["retrieval"], c_sum["retrieval"]
+    if pr and cr:
+        for k in (f"hit@{HIT_K}", "mrr"):
+            print(f"  {k:<8} {pr[k]} -> {cr[k]}")
+    print(f"  median latency {p_sum['median_latency_ms']} -> {c_sum['median_latency_ms']} ms")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base-url", default=os.environ.get("EVAL_BASE_URL", "http://127.0.0.1:8000"))
@@ -138,6 +193,12 @@ def main() -> int:
                    "X-Role": os.environ.get("EVAL_ROLE", "member")}
         print("No EVAL_TOKEN set: using dev-mode X-* headers (works only when AUTH_MODE=dev).")
 
+    gold_map = {}
+    if GOLD_FILE.exists():
+        gold_map = json.loads(GOLD_FILE.read_text(encoding="utf-8")).get("gold", {})
+    else:
+        print("No eval/gold.json: retrieval metrics (hit@5, rank) skipped. Run scripts/label_gold.py to create it.")
+
     convs: dict[str, str] = {}
     results = []
     for q in qs:
@@ -152,18 +213,23 @@ def main() -> int:
         except Exception as e:  # network / auth / server errors count as failures
             resp, ms, fails, err = {}, 0.0, [f"request failed: {e}"], str(e)
         ok = not fails
+        srcs = [{"filename": s.get("filename"), "page": s.get("page"), "score": s.get("score")}
+                for s in (resp.get("sources") or [])]
+        gold = gold_map.get(q["id"])
+        # "n/a" = no gold labels for this question; None = labeled but the right page was not retrieved
+        rank = first_gold_rank(srcs, gold) if gold and not err else "n/a"
         results.append({"id": q["id"], "category": q["category"], "question": q["question"], "passed": ok,
                         "failures": fails, "latency_ms": round(ms), "answer": resp.get("answer"),
-                        "expected": q["expected"],
-                        "sources": [{"filename": s.get("filename"), "page": s.get("page"), "score": s.get("score")}
-                                    for s in (resp.get("sources") or [])],
+                        "expected": q["expected"], "sources": srcs, "gold_rank": rank,
                         "blocked": resp.get("blocked"), "approval_id": resp.get("approval_id"), "error": err})
-        print(f"[{'PASS' if ok else 'FAIL'}] {q['id']:<4} {ms:6.0f} ms  {q['question'][:70]}")
+        rk = "" if rank == "n/a" else (f"  rank {rank}" if rank else "  rank miss")
+        print(f"[{'PASS' if ok else 'FAIL'}] {q['id']:<4} {ms:6.0f} ms{rk:<11} {q['question'][:62]}")
         for f in fails:
             print(f"        - {f}")
         if err and "HTTP 401" in err:
-            print("Authentication failed - stopping. Check EVAL_TOKEN / AUTH_MODE.")
-            break
+            print("\nAuthentication failed - stopping; nothing saved. EVAL_TOKEN is expired or wrong "
+                  "(ID tokens last ~1 hour; sign in again and copy a fresh one), or AUTH_MODE differs.")
+            return 2
         time.sleep(args.pause)
 
     by_cat = defaultdict(lambda: [0, 0])
@@ -173,14 +239,28 @@ def main() -> int:
     print("\nCategory        passed/total")
     for cat, (p, t) in sorted(by_cat.items()):
         print(f"{cat:<15} {p}/{t}")
-    total_p = sum(r["passed"] for r in results)
-    lat = sorted(r["latency_ms"] for r in results if r["latency_ms"])
-    p50 = lat[len(lat) // 2] if lat else 0
-    print(f"\nOVERALL {total_p}/{len(results)} ({100 * total_p / len(results):.0f}%)   median latency {p50} ms")
+    summ = summarize(results)
+    total_p = summ["passed"]
+    print(f"\nOVERALL {total_p}/{len(results)} ({100 * total_p / len(results):.0f}%)   "
+          f"median latency {summ['median_latency_ms']} ms")
+    rs = summ["retrieval"]
+    if rs:
+        print(f"RETRIEVAL on {rs['labeled']} labeled questions: hit@{HIT_K} {100 * rs[f'hit@{HIT_K}']:.0f}%   "
+              f"MRR {rs['mrr']}  (right page among the top {HIT_K} retrieved chunks)")
 
-    OUT_FILE.write_text(json.dumps({"ran_at": time.strftime("%Y-%m-%d %H:%M:%S"), "base_url": args.base_url,
-                                    "results": results}, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"Details (full answers) written to {OUT_FILE}")
+    RUNS_DIR.mkdir(parents=True, exist_ok=True)
+    previous = sorted(RUNS_DIR.glob("*.json"))
+    prev = json.loads(previous[-1].read_text(encoding="utf-8")) if previous else None
+
+    payload = {"ran_at": time.strftime("%Y-%m-%d %H:%M:%S"), "base_url": args.base_url,
+               "only": args.only, "summary": summ, "results": results}
+    text = json.dumps(payload, indent=2, ensure_ascii=False)
+    OUT_FILE.write_text(text, encoding="utf-8")
+    run_file = RUNS_DIR / (time.strftime("%Y%m%d-%H%M%S") + ".json")
+    run_file.write_text(text, encoding="utf-8")
+    if prev:
+        print_diff(prev, results, summ)
+    print(f"Details (full answers) written to {OUT_FILE} and {run_file}")
     return 0 if total_p == len(results) else 1
 
 

@@ -34,10 +34,13 @@ class Settings(BaseSettings):
     cognito_region: str = ""  # defaults to aws_region
     # LOCAL TESTING: show the temporary password in the API response instead of emailing the invitee.
     invite_show_password: bool = False
-    retrieval_top_k: int = 5
+    retrieval_top_k: int = 8
     retrieval_min_score: float = 0.2
     retrieval_diversity_ratio: float = 0.6   # add another document's best chunk if score >= ratio * top score
     retrieval_extra_docs: int = 3            # at most this many extra chunks beyond top_k for that
+    retrieval_hybrid: bool = True            # also run keyword (full-text) search and fuse it with vector search
+    retrieval_kw_min_score: float = 0.08   # a keyword-matched chunk may pass the cutoff if its cosine is >= this
+    retrieval_rrf_k: int = 60                # reciprocal-rank-fusion constant
     history_turns: int = 6
 
 

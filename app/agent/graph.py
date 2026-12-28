@@ -149,20 +149,42 @@ def retrieve(state: State) -> dict:
     queries = [state["standalone"]]
     if state["question"].strip().lower() != state["standalone"].strip().lower():
         queries.append(state["question"])  # also search the raw wording, in case the rewrite drifted
-    merged: dict = {}
+    merged: dict = {}   # (doc_id, chunk_idx) -> hit with its best cosine score
+    fused: dict = {}    # same key -> reciprocal-rank-fusion score over every ranked list
+    kw_keys: set = set()  # chunks that the keyword search matched
     for q in queries:
+        vec = bedrock.embed(q)
         # wider candidate pool than k, so a second document's chunk is not crowded out by one long document
-        for h in vectorstore.query(state["tenant_id"], bedrock.embed(q), k * 4):
-            key = (h["doc_id"], h["chunk_idx"])
-            if key not in merged or h["score"] > merged[key]["score"]:
-                merged[key] = h
-    ranked = sorted(merged.values(), key=lambda h: h["score"], reverse=True)
-    ranked = [h for h in ranked if h["score"] >= settings.retrieval_min_score]
+        lists = [("vec", vectorstore.query(state["tenant_id"], vec, k * 4))]
+        if settings.retrieval_hybrid:
+            try:
+                lists.append(("kw", vectorstore.keyword_query(state["tenant_id"], q, vec, k * 4)))
+            except Exception:  # e.g. migration 004 not applied yet: fall back to vector-only search
+                log.warning("keyword search failed; using vector search only", exc_info=True)
+        for kind, found in lists:
+            for rank, h in enumerate(found, 1):
+                key = (h["doc_id"], h["chunk_idx"])
+                if key not in merged or h["score"] > merged[key]["score"]:
+                    merged[key] = h
+                fused[key] = fused.get(key, 0.0) + 1.0 / (settings.retrieval_rrf_k + rank)
+                if kind == "kw":
+                    kw_keys.add(key)
+
+    def eligible(key) -> bool:
+        s = merged[key]["score"]
+        # a keyword match is independent evidence, so a lower cosine is accepted for those chunks
+        return s >= settings.retrieval_min_score or (key in kw_keys and s >= settings.retrieval_kw_min_score)
+
+    if settings.retrieval_hybrid:
+        order = sorted((key for key in merged if eligible(key)), key=lambda key: fused[key], reverse=True)
+    else:
+        order = sorted((key for key in merged if eligible(key)), key=lambda key: merged[key]["score"], reverse=True)
+    ranked = [merged[key] for key in order]
     hits = ranked[:k]
     if hits:
         # Document diversity: policies often conflict across documents (handbook vs newer policy), so the best
         # chunk of every other document is added when it is close enough to the top score to be relevant.
-        floor = hits[0]["score"] * settings.retrieval_diversity_ratio
+        floor = max(h["score"] for h in hits) * settings.retrieval_diversity_ratio
         seen = {h["doc_id"] for h in hits}
         for h in ranked[k:]:
             if h["doc_id"] not in seen and h["score"] >= floor and len(hits) < k + settings.retrieval_extra_docs:
