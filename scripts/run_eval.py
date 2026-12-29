@@ -252,8 +252,15 @@ def main() -> int:
               f"MRR {rs['mrr']}  (right page among the top {HIT_K} retrieved chunks)")
 
     RUNS_DIR.mkdir(parents=True, exist_ok=True)
-    previous = sorted(RUNS_DIR.glob("*.json"))
-    prev = json.loads(previous[-1].read_text(encoding="utf-8")) if previous else None
+    # compare with the most recent earlier run that covers all of these questions (e.g. a full run, not a
+    # single-question re-run); if none does, with the most recent one
+    prev, wanted = None, {r["id"] for r in results}
+    for f in reversed(sorted(RUNS_DIR.glob("*.json"))):
+        cand = json.loads(f.read_text(encoding="utf-8"))
+        if wanted <= {r["id"] for r in cand["results"]}:
+            prev = cand
+            break
+        prev = prev or cand
 
     payload = {"ran_at": time.strftime("%Y-%m-%d %H:%M:%S"), "base_url": args.base_url,
                "only": args.only, "summary": summ, "results": results}

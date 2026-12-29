@@ -38,7 +38,8 @@ class Settings(BaseSettings):
     retrieval_min_score: float = 0.2
     retrieval_diversity_ratio: float = 0.6   # add another document's best chunk if score >= ratio * top score
     retrieval_extra_docs: int = 3            # at most this many extra chunks beyond top_k for that
-    retrieval_hybrid: bool = True            # also run keyword (full-text) search and fuse it with vector search
+    generation_temperature: float = 0.0      # answers are factual lookups: no randomness, so results are repeatable
+    retrieval_hybrid: bool = True           # also run keyword (full-text) search and fuse it with vector search
     retrieval_kw_min_score: float = 0.08   # a keyword-matched chunk may pass the cutoff if its cosine is >= this
     retrieval_rrf_k: int = 60                # reciprocal-rank-fusion constant
     history_turns: int = 6

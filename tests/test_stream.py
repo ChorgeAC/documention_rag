@@ -197,3 +197,23 @@ def test_presigned_link_is_built_locally_and_short_lived(monkeypatch):
     assert url.startswith("https://test-bucket.s3.ap-southeast-2.amazonaws.com/t1/doc1/Handbook.pdf?")
     assert "X-Amz-Expires=300" in url and "response-content-disposition=inline" in url
     assert "attachment" in s3.presigned_get_url("t1/doc1/a.docx", attachment=True)
+
+
+def test_generation_is_deterministic_and_has_no_date_line(monkeypatch):
+    seen = {}
+
+    def fake_stream(system, messages, **kw):
+        seen["temperature"], seen["text"] = kw.get("temperature"), messages[0]["text"]
+        return iter(["ok"])
+
+    monkeypatch.setattr(g.bedrock, "converse_stream", fake_stream)
+    _run_generate(monkeypatch, ["unused"])          # installs its own stub, replaced just below
+    monkeypatch.setattr(g.bedrock, "converse_stream", fake_stream)
+    b = StateGraph(g.State)
+    b.add_node("generate", g.generate)
+    b.set_entry_point("generate")
+    b.add_edge("generate", END)
+    b.compile().invoke({"chunks": CHUNKS, "question": "q", "standalone": "q", "started": 0.0, "timings": {}})
+    assert seen["temperature"] == settings.generation_temperature == 0.0
+    # a "Today's date" line made the model answer only for the current year (tested on two holiday calendars)
+    assert "date" not in seen["text"].lower().split("context:")[0] and seen["text"].startswith("Context:")

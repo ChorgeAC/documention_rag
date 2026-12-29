@@ -30,6 +30,8 @@ SYSTEM_PROMPT = (
     "If passages from different documents give different answers, or a passage has an effective date "
     "(e.g. 'effective from 1 January 2027'), state each version with its document name and date and say which one "
     "applies when; never silently pick one. "
+    "If documents cover different years (for example yearly holiday calendars) and the question names no year, "
+    "give the answer for EACH year, labelled by year; if the question names a year, use only that year. "
     "The context contains ONLY documents from the user's own organization. You cannot see, compare or name any "
     "other organization. Only if the user explicitly asks about a different company or organization, or names one, "
     "say you can only answer from their own organization's documents; never describe the information as belonging "
@@ -224,7 +226,7 @@ def _stream_answer(system: str, messages: list[dict], emit) -> str:
     If the account may not call the streaming API (IAM), fall back to one normal call, emitted in one piece."""
     parts: list[str] = []
     try:
-        for piece in bedrock.converse_stream(system, messages):
+        for piece in bedrock.converse_stream(system, messages, temperature=settings.generation_temperature):
             parts.append(piece)
             emit(piece)
     except ClientError as e:
@@ -233,7 +235,7 @@ def _stream_answer(system: str, messages: list[dict], emit) -> str:
             raise
         log.warning("streaming not permitted (%s); using a normal Bedrock call. Allow "
                     "bedrock:InvokeModelWithResponseStream to stream answers.", code)
-        text = bedrock.converse(system, messages)
+        text = bedrock.converse(system, messages, temperature=settings.generation_temperature)
         emit(text)
         return text
     return "".join(parts).strip()
