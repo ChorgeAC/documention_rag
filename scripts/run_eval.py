@@ -215,12 +215,15 @@ def main() -> int:
         ok = not fails
         srcs = [{"filename": s.get("filename"), "page": s.get("page"), "score": s.get("score")}
                 for s in (resp.get("sources") or [])]
+        # everything retrieved (older servers only send the cited sources, which is the best we can do then)
+        retrieved = [{"filename": s.get("filename"), "page": s.get("page"), "score": s.get("score")}
+                     for s in (resp.get("retrieved") or resp.get("sources") or [])]
         gold = gold_map.get(q["id"])
         # "n/a" = no gold labels for this question; None = labeled but the right page was not retrieved
-        rank = first_gold_rank(srcs, gold) if gold and not err else "n/a"
+        rank = first_gold_rank(retrieved, gold) if gold and not err else "n/a"
         results.append({"id": q["id"], "category": q["category"], "question": q["question"], "passed": ok,
                         "failures": fails, "latency_ms": round(ms), "answer": resp.get("answer"),
-                        "expected": q["expected"], "sources": srcs, "gold_rank": rank,
+                        "expected": q["expected"], "sources": srcs, "retrieved": retrieved, "gold_rank": rank,
                         "blocked": resp.get("blocked"), "approval_id": resp.get("approval_id"), "error": err})
         rk = "" if rank == "n/a" else (f"  rank {rank}" if rank else "  rank miss")
         print(f"[{'PASS' if ok else 'FAIL'}] {q['id']:<4} {ms:6.0f} ms{rk:<11} {q['question'][:62]}")

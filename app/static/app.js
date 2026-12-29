@@ -184,26 +184,152 @@ let convId = null, busy = false;
 const msgs = $('#messages');
 function clearChat() { msgs.replaceChildren(el('div', { className: 'empty', textContent: 'Ask a question about your documents.' })); }
 function scrollDown() { msgs.scrollTop = msgs.scrollHeight; }
+function nearBottom() { return msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80; }
+
+// Citations: "[2]" in an answer becomes a button when source 2 exists. Only text nodes and buttons are created
+// (never innerHTML), so model or document text cannot inject markup.
+function renderBody(body, text, sources) {
+  const known = new Map((sources || []).map((s) => [s.n, s]));
+  const nodes = [];
+  String(text ?? '').split(/(\[\d+\])/).forEach((part) => {
+    const m = /^\[(\d+)\]$/.exec(part), s = m && known.get(Number(m[1]));
+    if (s) {
+      const b = el('button', { type: 'button', className: 'cite', textContent: part, title: srcLabel(s) });
+      b.dataset.n = s.n; b.onclick = () => showSource(b.closest('.msg'), s); nodes.push(b);
+    } else if (part) nodes.push(document.createTextNode(part));
+  });
+  body.replaceChildren(...nodes);
+}
+function srcLabel(s) { return `${s.filename}${s.page ? ', page ' + s.page : ''}`; }
+function sourcesRow(sources) {
+  return el('div', { className: 'sources' }, sources.map((s) => {
+    const b = el('button', { type: 'button', textContent: `[${s.n}] ${s.filename}${s.page ? ' p.' + s.page : ''}`, title: 'Show the passage' });
+    b.dataset.n = s.n; b.onclick = () => showSource(b.closest('.msg'), s); return b;
+  }));
+}
+// Click a citation: show the passage the answer was based on, with a button to open the original file.
+function showSource(msgEl, s) {
+  const old = msgEl.querySelector('.srcpanel'), same = old && old.dataset.n === String(s.n);
+  old?.remove();
+  msgEl.querySelectorAll('button.on[data-n]').forEach((b) => b.classList.remove('on'));
+  if (same) return;
+  const panel = el('div', { className: 'srcpanel' },
+    el('div', { className: 'srchead', textContent: `[${s.n}] ${srcLabel(s)}` }),
+    s.text ? el('blockquote', { textContent: s.text })
+           : el('div', { className: 'muted', textContent: 'The passage text was not saved for this older answer.' }),
+    el('button', { type: 'button', className: 'srcopen', onclick: () => openDocument(s),
+      textContent: s.page ? `Open document at page ${s.page}` : 'Open document' }));
+  panel.dataset.n = s.n;
+  (msgEl.querySelector('.sources') || msgEl.querySelector('.body')).after(panel);
+  msgEl.querySelectorAll(`button[data-n="${s.n}"]`).forEach((b) => b.classList.add('on'));
+}
+async function openDocument(s) {
+  const w = window.open('about:blank', '_blank');   // opened right away (inside the click) so pop-up blockers allow it
+  if (w) w.opener = null;
+  try {
+    const r = await api(`/documents/${encodeURIComponent(s.doc_id)}/link${s.page ? '?page=' + s.page : ''}`);
+    if (!/^https?:\/\//i.test(r.url)) throw new Error('Unexpected link');
+    if (!w) return toast('Pop-up blocked. Allow pop-ups for this site to open documents.');
+    w.location.href = r.url;
+  } catch (e) { w?.close(); toast(e.message); }
+}
+function addFeedback(m, messageId) {
+  const up = el('button', { textContent: '👍', title: 'Helpful' });
+  const down = el('button', { textContent: '👎', title: 'Not helpful' });
+  const send = async (rating) => {
+    try { await api('/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message_id: messageId, rating }) });
+      up.classList.toggle('on', rating === 1); down.classList.toggle('on', rating === -1); toast('Thanks for the feedback'); }
+    catch (e) { toast(e.message); }
+  };
+  up.onclick = () => send(1); down.onclick = () => send(-1);
+  m.append(el('div', { className: 'fb' }, up, down));
+}
 function addMsg(role, text, extra = {}) {
   msgs.querySelector('.empty')?.remove();
-  const m = el('div', { className: `msg ${role}${extra.blocked ? ' blocked' : ''}${extra.error ? ' error' : ''}` }, text);
-  if (extra.sources?.length) {
-    m.append(el('div', { className: 'sources' },
-      extra.sources.map((s) => el('span', { textContent: `[${s.n}] ${s.filename}${s.page ? ' p.' + s.page : ''}` }))));
-  }
-  if (extra.messageId) {
-    const up = el('button', { textContent: '👍', title: 'Helpful' });
-    const down = el('button', { textContent: '👎', title: 'Not helpful' });
-    const send = async (rating, btn) => {
-      try { await api('/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message_id: extra.messageId, rating }) });
-        up.classList.toggle('on', rating === 1); down.classList.toggle('on', rating === -1); toast('Thanks for the feedback'); }
-      catch (e) { toast(e.message); }
-    };
-    up.onclick = () => send(1); down.onclick = () => send(-1);
-    m.append(el('div', { className: 'fb' }, up, down));
-  }
+  const body = el('div', { className: 'body' });
+  const m = el('div', { className: `msg ${role}${extra.blocked ? ' blocked' : ''}${extra.error ? ' error' : ''}` }, body);
+  renderBody(body, text, extra.sources);
+  if (extra.sources?.length) m.append(sourcesRow(extra.sources));
+  if (extra.messageId) addFeedback(m, extra.messageId);
   msgs.append(m); scrollDown(); return m;
+}
+
+// POST /chat/stream and read the answer as it is written (newline-delimited JSON events).
+async function openChatStream(payload) {
+  const go = () => fetch('/chat/stream', { method: 'POST', body: payload,
+    headers: { 'Content-Type': 'application/json', ...authHeaders() } });
+  let r = await go();
+  if (r.status === 401 && authMode === 'cognito') {
+    if (await refreshTokens()) r = await go();
+    else { saveTokens(null); showLogin('Session expired. Please sign in again.'); throw new Error('Not signed in'); }
+  }
+  if (!r.ok) {
+    let d = null; try { d = await r.json(); } catch { /* not JSON */ }
+    throw new Error((d && (typeof d.detail === 'string' ? d.detail : JSON.stringify(d.detail))) || `HTTP ${r.status}`);
+  }
+  return r;
+}
+// Reveals text at a steady typing pace. The model sends its answer in a few bursts (often the whole text within a
+// fraction of a second), so showing each burst as it arrives looks instant. A small backlog is typed at a fixed
+// speed; a large one speeds up, so even a long answer finishes typing in roughly a second and a half.
+function makeTyper(draw) {
+  let target = '', shown = 0, raf = 0, last = 0, finished = false, onDrained = null;
+  const step = (t) => {
+    const dt = Math.min(last ? t - last : 16.7, 50); last = t;
+    const backlog = target.length - shown;
+    if (backlog > 0) shown = Math.min(target.length, shown + Math.ceil(Math.max(3, backlog / 30) * dt / 16.7));
+    draw(target.slice(0, shown));
+    if (shown < target.length || !finished) raf = requestAnimationFrame(step);
+    else { raf = 0; last = 0; onDrained?.(); }
+  };
+  return {
+    push(piece) {
+      target += piece;
+      if (document.hidden) shown = target.length;          // a background tab does not animate: just show it
+      if (!raf) raf = requestAnimationFrame(step);
+    },
+    // resolves once everything that arrived has been typed (with a timeout so it can never hang)
+    async finish() {
+      finished = true;
+      if (!raf || shown >= target.length) return;
+      await Promise.race([new Promise((res) => { onDrained = res; }), new Promise((res) => setTimeout(res, 10000))]);
+    },
+    stop() { if (raf) cancelAnimationFrame(raf); raf = 0; },
+  };
+}
+async function streamAnswer(text, bubble) {
+  const body = bubble.querySelector('.body');
+  let sources = [], done = null, typing = false;
+  const typer = makeTyper((partial) => {
+    const stick = nearBottom();
+    renderBody(body, partial, sources);
+    if (stick) scrollDown();
+  });
+  try {
+    const r = await openChatStream(JSON.stringify({ message: text, ...(convId ? { conversation_id: convId } : {}) }));
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let buf = '';
+    const handle = (e) => {
+      if (e.type === 'sources') sources = e.sources;
+      else if (e.type === 'status') { if (!typing) renderBody(body, e.text, []); }   // "Searching…" while waiting
+      else if (e.type === 'delta') { typing = true; bubble.classList.remove('typing'); typer.push(e.text); }
+      else if (e.type === 'done') done = e;
+      else if (e.type === 'error') throw new Error(e.message || 'Something went wrong');
+    };
+    for (;;) {
+      const { value, done: end } = await reader.read();
+      if (end) break;
+      buf += dec.decode(value, { stream: true });
+      for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (line) handle(JSON.parse(line));
+      }
+    }
+    if (!done) throw new Error('The connection was interrupted before the answer finished.');
+    await typer.finish();     // let the typing catch up before the final answer replaces it
+    return done;
+  } finally { typer.stop(); }
 }
 $('#chat-form').onsubmit = async (e) => {
   e.preventDefault();
@@ -211,17 +337,21 @@ $('#chat-form').onsubmit = async (e) => {
   if (!text || busy) return;
   busy = true; $('#send').disabled = true; input.value = ''; autosize();
   addMsg('user', text);
-  const pending = addMsg('assistant', 'Thinking'); pending.classList.add('typing');
+  const bubble = addMsg('assistant', 'Thinking'); bubble.classList.add('typing');
   try {
-    const r = await api('/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text, ...(convId ? { conversation_id: convId } : {}) }) });
-    pending.remove();
+    const r = await streamAnswer(text, bubble);
+    // The final event is authoritative: it can differ from the streamed text (refusal wording, output guardrail).
+    bubble.classList.remove('typing');
+    renderBody(bubble.querySelector('.body'), r.answer, r.sources);
+    if (r.blocked) bubble.classList.add('blocked');
+    if (r.sources?.length) bubble.append(sourcesRow(r.sources));
+    if (r.message_id) addFeedback(bubble, r.message_id);
+    scrollDown();
     const isNew = !convId; convId = r.conversation_id;
-    addMsg('assistant', r.answer, { sources: r.sources, blocked: r.blocked, messageId: r.message_id });
     if (r.approval_id) toast('Approval request submitted');
     if (isNew) loadConvos();
   } catch (err) {
-    pending.remove(); addMsg('assistant', err.message, { error: true });
+    bubble.remove(); addMsg('assistant', err.message, { error: true });
   } finally { busy = false; $('#send').disabled = false; input.focus(); }
 };
 const input = $('#chat-input');

@@ -27,7 +27,14 @@ main{flex:1;min-width:0;display:flex;flex-direction:column;height:100vh}
 .msg.assistant{align-self:flex-start;background:var(--panel2);border:1px solid var(--line)}
 .msg.blocked{border-color:var(--warn)}.msg.error{border-color:var(--bad);color:var(--bad)}
 .sources{margin-top:8px;font-size:12px;color:var(--muted);white-space:normal}
-.sources span{display:inline-block;background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:1px 8px;margin:2px 4px 2px 0}
+.sources button{display:inline-block;background:var(--bg);color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:1px 8px;margin:2px 4px 2px 0;font:inherit;font-size:12px;cursor:pointer}
+.sources button:hover,.sources button.on{border-color:var(--accent);color:var(--text)}
+.cite{background:rgba(79,140,255,.18);color:#9dc0ff;border:1px solid rgba(79,140,255,.45);border-radius:6px;padding:0 5px;margin:0 1px;font:inherit;font-size:12px;line-height:1.5;cursor:pointer;vertical-align:baseline}
+.cite:hover,.cite.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.srcpanel{margin-top:8px;padding:10px 12px;background:var(--bg);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px;white-space:normal;font-size:13px}
+.srchead{font-weight:600;margin-bottom:6px;word-break:break-word}
+.srcpanel blockquote{margin:0 0 8px;color:var(--muted);white-space:pre-wrap;max-height:180px;overflow-y:auto;font-size:12px}
+.srcopen{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px 10px;font:inherit;font-size:12px;cursor:pointer}
 .fb{margin-top:6px;white-space:normal}.fb button{background:none;border:1px solid var(--line);border-radius:6px;cursor:pointer;margin-right:4px;padding:1px 8px}
 .fb button.on{background:var(--accent)}
 #chat-form{display:flex;gap:8px;margin-top:12px}
@@ -79,7 +86,7 @@ body.not-admin .admin-only{display:none}
 #loader.on{opacity:1}
 #loader::after{content:"";position:absolute;top:0;bottom:0;width:35%;background:var(--accent);animation:slide 1s ease-in-out infinite}
 @keyframes slide{0%{left:-35%}100%{left:100%}}
-.typing::after{content:"";display:inline-block;width:1.2em;text-align:left;animation:dots 1.2s steps(4,end) infinite}
+.typing .body::after{content:"";display:inline-block;width:1.2em;text-align:left;animation:dots 1.2s steps(4,end) infinite}
 @keyframes dots{0%{content:""}25%{content:"."}50%{content:".."}75%{content:"..."}}
 .loading-row td{color:var(--muted);text-align:center;padding:18px}
 button:disabled{cursor:progress}

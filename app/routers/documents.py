@@ -4,7 +4,7 @@ import re
 import uuid
 import zipfile
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 
 from starlette.concurrency import run_in_threadpool
 
@@ -102,6 +102,26 @@ def list_documents(p: Principal = Depends(get_principal)):
             "FROM documents WHERE tenant_id=%s AND status<>'deleted' ORDER BY created_at DESC LIMIT 200",
             (p.tenant_id,),
         ).fetchall()
+
+
+@router.get("/{doc_id}/link")
+def document_link(doc_id: uuid.UUID, page: int | None = Query(default=None, ge=1, le=100000),
+                  p: Principal = Depends(get_principal)):
+    """Short-lived (5 min) link to open the original file, used by the clickable citations in chat.
+    For a PDF with ?page=N the link jumps to that page. Same visibility as chat: any member of the tenant."""
+    if not settings.s3_bucket:
+        raise HTTPException(503, "Document storage is not configured")
+    with get_conn() as conn:
+        row = conn.execute("SELECT filename, s3_key FROM documents WHERE id=%s AND tenant_id=%s AND status<>'deleted'",
+                           (doc_id, p.tenant_id)).fetchone()
+        if not row or not row["s3_key"]:
+            raise HTTPException(404, "Document not found")
+        audit(conn, p.tenant_id, "document.viewed", p.user_id, "document", str(doc_id), {"page": page})
+    ext = os.path.splitext(row["filename"])[1].lower()
+    url = s3.presigned_get_url(row["s3_key"], expires=300, attachment=ext == ".docx")
+    if ext == ".pdf" and page:
+        url += f"#page={page}"   # browsers' built-in PDF viewers jump to the page
+    return {"url": url, "filename": row["filename"], "expires_in": 300}
 
 
 @router.get("/{doc_id}")

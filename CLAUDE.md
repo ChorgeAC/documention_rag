@@ -105,8 +105,8 @@ Server-side calls need AWS creds allowed for `cognito-idp:AdminCreateUser, Admin
 
 ## 7. API surface (all JSON unless noted)
 - Auth: `GET /auth/config`, `POST /auth/login`, `/auth/new-password`, `/auth/forgot-password`, `/auth/reset-password`, `/auth/refresh`, `GET /auth/me`
-- Documents: `POST /documents/upload` (**multipart**, admin only), `GET /documents`, `GET /documents/{id}`
-- Chat: `POST /chat {message, conversation_id?}`, `GET /conversations`, `GET /conversations/{id}`, `POST /feedback {message_id, rating ±1, comment?}`
+- Documents: `POST /documents/upload` (**multipart**, admin only), `GET /documents`, `GET /documents/{id}`, `GET /documents/{id}/link?page=N` (5-minute signed S3 link used by the clickable citations; any member of the tenant, audited as `document.viewed`)
+- Chat: `POST /chat {message, conversation_id?}` (one JSON reply; used by `scripts/run_eval.py`), `POST /chat/stream` (same input, **NDJSON** events: `sources`, many `delta`, then `done` with the final answer, or `error`), `GET /conversations`, `GET /conversations/{id}`, `POST /feedback {message_id, rating ±1, comment?}`
 - Approvals: `GET /approvals?status=`, `POST /approvals/{id}/approve|reject` (admin)
 - Metrics: `GET /metrics?days=` (admin)
 - Team (admin): `GET /team`, `POST /team/invite {email}`, `POST /team/{email}/disable|enable`
@@ -120,7 +120,8 @@ Server-side calls need AWS creds allowed for `cognito-idp:AdminCreateUser, Admin
 ## 9. Chat workflow (`app/agent/graph.py`)
 `input_guard → load_history → classify → rewrite_query → retrieve → generate → output_guard → persist`, with conditional exits to `persist` for: blocked input, sensitive request (creates an `approvals` row and replies "needs administrator approval… no action taken"), and no relevant context ("I couldn't find this in the available documents.").
 - Retrieval: embed the (rewritten) question, pgvector cosine search filtered by `tenant_id` and `documents.status='ready'`, top 5, drop scores below `RETRIEVAL_MIN_SCORE` (0.2). Good matches score ≈0.3–0.6 with Titan; irrelevant ≈0.1.
-- Generation: Nova Lite via Bedrock `converse`, system prompt forces answering only from numbered context with `[n]` citations and treats context/question as untrusted data.
+- Generation: Nova Lite via Bedrock `converse_stream` (falls back to `converse` if IAM lacks `bedrock:InvokeModelWithResponseStream`), system prompt forces answering only from numbered context with `[n]` citations and treats context/question as untrusted data.
+- Streaming: `generate` writes `sources` then `delta` events through LangGraph's `get_stream_writer()` (a no-op under plain `invoke`, so `POST /chat` is unchanged). Text is withheld as soon as the output guardrail trips, and the final `done` event (after `output_guard`) is what the UI shows and what is saved. Each source carries `text` (the passage, ≤1200 chars) so the UI can show it; clicking `[n]` shows the passage and "Open document at page N" (signed link, PDFs jump to the page).
 - **Chat searches ALL ready documents in the tenant.** There is deliberately NO per-document filter (`document_ids` was proposed and the user said to keep it general for now; per-user/department document permissions are a future item).
 - Memory: last `HISTORY_TURNS*2` (12) non-blocked messages of the conversation; conversations are scoped to tenant+user.
 - **Other-organization requests are refused deterministically** (`guardrails.other_org_reference`, run first in `input_guard`): a question naming another tenant ("…from the default organization") or saying "another organization" gets a fixed refusal without calling the model. Reason: Nova Lite echoed the user's wording ("the default organization's holidays") even though the sources were the caller's own documents; a prompt instruction did not fix it. Retrieval itself was never cross-tenant.

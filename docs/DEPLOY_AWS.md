@@ -26,7 +26,7 @@ Non-secret settings go straight into the task definition (step 5).
 **a) Task execution role** `atlasEcsExecutionRole`: attach `AmazonECSTaskExecutionRolePolicy` + permission `secretsmanager:GetSecretValue` on `atlas/*`.
 
 **b) Task role** `atlasTaskRole` (trust: `ecs-tasks.amazonaws.com`) — what the app itself may do. Least privilege:
-- `bedrock:InvokeModel` on the Titan embed and Nova Lite models
+- `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the Titan embed and Nova Lite models (the second one lets the chat answer stream; without it the app logs a warning and falls back to a normal, non-streamed call)
 - `s3:PutObject`, `s3:GetObject`, `s3:HeadObject` on `arn:aws:s3:::atlas-rag-s3-bucket/*`
 - `cognito-idp:AdminCreateUser, AdminAddUserToGroup, AdminDisableUser, AdminEnableUser, AdminUserGlobalSignOut, AdminDeleteUser` on the user pool ARN
 
